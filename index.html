@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abramoff — мониторинг счёта</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Golos+Text:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ground:#0e1013; --surface:#181b20; --line:#262a31; --grid:#22262c;
+    --text:#e9e6df; --muted:#8d8f94; --gold:#d6a63a; --gold-text:#e2b54e;
+    --loss:#d0634f; --loss-fill:rgba(208,99,79,.22); --gain-fill:rgba(214,166,58,.14);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--text);font:15px/1.5 "Golos Text",system-ui,sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:28px 18px 40px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .logo{font:700 20px "Unbounded",sans-serif;letter-spacing:.02em}
+  .logo b{color:var(--gold)}
+  .tag{font:500 12px "JetBrains Mono",monospace;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+  .live{display:inline-flex;align-items:center;gap:6px}
+  .live i{width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px rgba(214,166,58,.2)}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:22px 0}
+  .tile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+  .tile .k{font-size:12.5px;color:var(--muted)}
+  .tile .v{font:600 26px "JetBrains Mono",monospace;margin-top:4px}
+  .tile .s{font-size:12px;color:var(--muted);margin-top:2px}
+  .hero .v{color:var(--gold-text);font-size:32px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 16px 10px;margin-bottom:14px}
+  .card h2{font:500 14px "Unbounded",sans-serif;margin:0 0 2px}
+  .card p.sub{margin:0 0 8px;color:var(--muted);font-size:12.5px}
+  .chart{position:relative}
+  svg{display:block;width:100%;height:auto;overflow:visible}
+  .axis text{fill:var(--muted);font:11px "JetBrains Mono",monospace}
+  .tip{position:absolute;pointer-events:none;background:#0b0d10;border:1px solid var(--line);border-radius:8px;padding:6px 9px;font:12px "JetBrains Mono",monospace;white-space:nowrap;display:none;z-index:2}
+  .tip .d{color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font:13px "JetBrains Mono",monospace}
+  td{padding:5px 4px;border-top:1px solid var(--grid)}
+  td.n{text-align:right;width:80px}
+  td.bar{width:60%}
+  .b{height:10px;border-radius:0 4px 4px 0}
+  .b.neg{border-radius:4px 0 0 4px;margin-left:auto}
+  .half{display:flex}
+  .half>div{width:50%}
+  footer{color:var(--muted);font-size:12px;margin-top:18px;line-height:1.6}
+  .empty{padding:60px 0;text-align:center;color:var(--muted)}
+  .sec{margin-top:30px}
+  .sec h1{font:700 20px "Unbounded",sans-serif;margin:0 0 4px}
+  .sec .note{margin:0;color:var(--muted);font-size:13.5px}
+  .sec + .sec{border-top:1px solid var(--line);padding-top:26px;margin-top:34px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><b>A</b>bramoff</div>
+    <span class="tag">XAUUSD</span>
+    <span class="tag live"><i></i><span id="upd">—</span></span>
+  </header>
+
+  <div id="app"></div>
+
+  <footer>
+    Данные берутся прямо из терминала MetaTrader 5 и обновляются примерно раз в 15 минут. Прирост считается без учёта пополнений и снятий.
+    Прошлые результаты не гарантируют будущую прибыль. Торговля на рынке связана с риском потери денег.
+  </footer>
+</div>
+
+<script src="data.js?v=20261212114211"></script>
+<script>
+(function(){
+  var D = window.ABR_DATA, app = document.getElementById('app');
+  if(!D){ app.innerHTML = '<div class="empty">Данных пока нет. Повесьте AbramoffMonitor на график в MetaTrader 5.</div>'; return; }
+
+  function pct(v, sign){ var s = (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ','); return (sign && v > 0 ? '+' : '') + s + '%'; }
+  function ru(d){ var p = d.split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
+  var MON = ['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'];
+  function mon(m){ var p = m.split('-'); return MON[+p[1]-1] + ' ' + p[0]; }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+  document.getElementById('upd').textContent = 'обновлено ' + D.updated.replace(/\./g, '.');
+
+  function section(S, p, title, note){
+    if(!S) return '';
+    return '<section class="sec"><h1>' + title + '</h1><p class="note">' + note + '</p>' +
+    '<div class="tiles">' +
+      '<div class="tile' + (S.gain >= 0 ? ' hero' : '') + '"><div class="k">Прирост</div><div class="v">' + pct(S.gain, true) + '</div><div class="s">с ' + ru(S.start) + '</div></div>' +
+      '<div class="tile"><div class="k">Макс. просадка</div><div class="v">' + pct(S.maxdd) + '</div><div class="s">от пика за этот период</div></div>' +
+      '<div class="tile"><div class="k">Просадка сейчас</div><div class="v">' + pct(S.floatdd) + '</div><div class="s">по открытым сделкам</div></div>' +
+      '<div class="tile"><div class="k">Прибыльных закрытий</div><div class="v">' + pct(S.winrate) + '</div><div class="s">из ' + S.closed + ' закрытых</div></div>' +
+    '</div>' +
+    '<div class="card"><h2>Прирост счёта</h2><p class="sub">в процентах от начала периода, по дням</p><div class="chart" id="' + p + 'Gain"></div></div>' +
+    '<div class="card"><h2>Просадка</h2><p class="sub">насколько счёт ниже своего максимума</p><div class="chart" id="' + p + 'DD"></div></div>' +
+    '<div class="card"><h2>По месяцам</h2><p class="sub">прирост за каждый месяц</p><div id="' + p + 'Mon"></div></div></section>';
+  }
+
+  app.innerHTML =
+    section(D.now, 'n', 'Как сейчас', 'С 9 ноября 2026 — новые настройки после остановки 4 ноября.') +
+    section(D.all, 'a', 'Вся история', 'С первого дня счёта, включая минус 40% 4 ноября. Ничего не скрываем.');
+
+  function lineChart(el, idx, opt){
+    var days = opt.days;
+    var W = 900, H = opt.h, L = 46, R = 10, T = 10, B = 24;
+    var vals = days.map(function(d){ return d[idx]; });
+    var lo = Math.min.apply(null, vals.concat([0])), hi = Math.max.apply(null, vals.concat([0]));
+    if(opt.invert){ lo = 0; hi = Math.max(hi, 1); }
+    if(hi === lo) hi = lo + 1;
+    var pad = (hi - lo) * 0.08; if(!opt.invert){ hi += pad; lo -= (lo < 0 ? pad : 0); }
+    var n = days.length;
+    function x(i){ return L + (n < 2 ? 0 : i * (W - L - R) / (n - 1)); }
+    function y(v){ return opt.invert ? T + (v - lo) / (hi - lo) * (H - T - B) : T + (hi - v) / (hi - lo) * (H - T - B); }
+
+    var g = '', ticks = 4;
+    for(var t = 0; t <= ticks; t++){
+      var v = lo + (hi - lo) * t / ticks, yy = y(v);
+      g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--grid)" stroke-width="1"/>' +
+           '<text x="' + (L - 6) + '" y="' + (yy + 4) + '" text-anchor="end">' + (opt.invert && Math.round(v) ? '−' : '') + Math.round(v) + '%</text>';
+    }
+    var step = Math.max(1, Math.ceil(n / 6));
+    for(var i = 0; i < n; i += step)
+      g += '<text x="' + x(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + ru(days[i][0]).slice(0, 5) + '</text>';
+
+    var pts = days.map(function(d, i){ return x(i).toFixed(1) + ',' + y(d[idx]).toFixed(1); }).join(' ');
+    var base = y(0);
+    var area = 'M' + x(0) + ',' + base + ' L' + pts.split(' ').join(' L') + ' L' + x(n - 1) + ',' + base + ' Z';
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + opt.label + '">' +
+      '<g class="axis">' + g + '</g>' +
+      '<path d="' + area + '" fill="' + opt.fill + '"/>' +
+      '<polyline points="' + pts + '" fill="none" stroke="' + opt.color + '" stroke-width="2" stroke-linejoin="round"/>' +
+      '<line id="' + el + 'X" y1="' + T + '" y2="' + (H - B) + '" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3" style="display:none"/>' +
+      '<circle id="' + el + 'P" r="4.5" fill="' + opt.color + '" stroke="var(--surface)" stroke-width="2" style="display:none"/>' +
+      '<rect x="' + L + '" y="0" width="' + (W - L - R) + '" height="' + H + '" fill="transparent" id="' + el + 'H"/>' +
+    '</svg><div class="tip" id="' + el + 'T"></div>';
+    var box = document.getElementById(el); box.innerHTML = svg;
+
+    var hit = document.getElementById(el + 'H'), tip = document.getElementById(el + 'T'),
+        cx = document.getElementById(el + 'X'), cp = document.getElementById(el + 'P'), s = box.querySelector('svg');
+    function move(ev){
+      var r = s.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+      var i = Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, n - 1)))));
+      var d = days[i];
+      cx.setAttribute('x1', x(i)); cx.setAttribute('x2', x(i)); cx.style.display = '';
+      cp.setAttribute('cx', x(i)); cp.setAttribute('cy', y(d[idx])); cp.style.display = '';
+      tip.innerHTML = '<span class="d">' + ru(d[0]) + '</span> &nbsp;' + (opt.invert ? '−' + pct(d[idx]) : pct(d[idx], true));
+      tip.style.display = 'block';
+      var left = x(i) * r.width / W, tw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, left - tw / 2), r.width - tw) + 'px';
+      tip.style.top = (y(d[idx]) * r.height / H - 38) + 'px';
+    }
+    hit.addEventListener('mousemove', move);
+    hit.addEventListener('mouseleave', function(){ tip.style.display = 'none'; cx.style.display = 'none'; cp.style.display = 'none'; });
+  }
+
+  function fill(S, p){
+    if(!S) return;
+    lineChart(p + 'Gain', 1, {days: S.days, h: 240, color: 'var(--gold)', fill: 'var(--gain-fill)', label: 'Прирост счёта по дням'});
+    lineChart(p + 'DD', 2, {days: S.days, h: 150, color: 'var(--loss)', fill: 'var(--loss-fill)', invert: true, label: 'Просадка по дням'});
+    var mx = Math.max.apply(null, S.months.map(function(m){ return Math.abs(m[1]); }).concat([1]));
+    var rows = S.months.slice().reverse().map(function(m){
+      var w = (Math.abs(m[1]) / mx * 100).toFixed(1), neg = m[1] < 0;
+      return '<tr><td>' + mon(m[0]) + '</td><td class="bar"><div class="half">' +
+        '<div>' + (neg ? '<div class="b neg" style="width:' + w + '%;background:var(--loss)"></div>' : '') + '</div>' +
+        '<div style="border-left:1px solid var(--line)">' + (!neg ? '<div class="b" style="width:' + w + '%;background:var(--gold)"></div>' : '') + '</div>' +
+        '</div></td><td class="n">' + pct(m[1], true) + '</td></tr>';
+    }).join('');
+    document.getElementById(p + 'Mon').innerHTML = '<table>' + rows + '</table>';
+  }
+  fill(D.now, 'n');
+  fill(D.all, 'a');
+
+  setTimeout(function(){ location.reload(); }, 60000);
+})();
+</script>
+</body>
+</html>
